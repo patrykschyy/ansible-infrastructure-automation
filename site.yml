@@ -10,7 +10,7 @@
     - name: Require production Ubuntu 24.04 and explicit operator approval
       ansible.builtin.assert:
         that:
-          - environment | default('') == 'production'
+          - deployment_environment | default('') == 'production'
           - ansible_facts.distribution == 'Ubuntu'
           - ansible_facts.distribution_version == '24.04'
           - confirm_base_deploy | default(false) | bool
