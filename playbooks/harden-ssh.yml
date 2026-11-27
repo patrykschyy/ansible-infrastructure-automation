@@ -1,83 +1,109 @@
 ---
-- name: Harden SSH configuration
+- name: Harden SSH after key-only access has been verified
   hosts: linux
   become: true
   gather_facts: false
-
+  any_errors_fatal: true
   vars:
-    ssh_hardening_file: /etc/ssh/sshd_config.d/99-hardening.conf
+    ssh_hardening_file: /etc/ssh/sshd_config.d/00-ansible-hardening.conf
     ssh_allowed_user: "{{ ansible_user }}"
-
-  tasks:
-    - name: Ensure sshd_config.d directory exists
+  pre_tasks:
+    - name: Require explicit operator confirmation of key login and console access
+      ansible.builtin.assert:
+        that:
+          - confirm_ssh_hardening | default(false) | bool
+          - ssh_allowed_user != 'root'
+          - ssh_allowed_user is match('^[a-z_][a-z0-9_-]*$')
+        fail_msg: Confirm fresh key-only login, sudo and provider console access first.
+    - name: Validate existing SSH configuration
+      ansible.builtin.command: /usr/sbin/sshd -t
+      changed_when: false
+    - name: Ensure SSH drop-in directory exists
       ansible.builtin.file:
         path: /etc/ssh/sshd_config.d
         state: directory
         owner: root
         group: root
         mode: "0755"
-
-    - name: Check if SSH hardening file exists
+    - name: Check existing managed drop-in
       ansible.builtin.stat:
         path: "{{ ssh_hardening_file }}"
-      register: ssh_hardening_stat
-
-    - name: Backup existing SSH hardening file
-      ansible.builtin.copy:
+      register: ssh_old_file
+    - name: Save existing managed drop-in in memory
+      ansible.builtin.slurp:
         src: "{{ ssh_hardening_file }}"
-        dest: "{{ ssh_hardening_file }}.bak"
-        remote_src: true
-        owner: root
-        group: root
-        mode: "0644"
-      when: ssh_hardening_stat.stat.exists
-
-    - name: Deploy SSH hardening configuration
-      ansible.builtin.copy:
-        dest: "{{ ssh_hardening_file }}"
-        owner: root
-        group: root
-        mode: "0644"
-        content: |
-          # Managed by Ansible
-          # SSH hardening for Tailscale-only administration
-
-          PubkeyAuthentication yes
-          PasswordAuthentication no
-          KbdInteractiveAuthentication no
-          ChallengeResponseAuthentication no
-
-          PermitRootLogin no
-          PermitEmptyPasswords no
-
-          X11Forwarding no
-          AllowTcpForwarding no
-          AllowAgentForwarding no
-
-          ClientAliveInterval 300
-          ClientAliveCountMax 2
-
-          MaxAuthTries 3
-          MaxSessions 3
-
-          LoginGraceTime 30
-          UseDNS no
-
-          AllowUsers {{ ssh_allowed_user }}
-        validate: /usr/sbin/sshd -t -f %s
-      notify: Reload SSH
-
-    - name: Validate SSH configuration
-      ansible.builtin.command: sshd -t
-      register: sshd_config_test
-      changed_when: false
-
-    - name: Show SSH hardening status
+      register: ssh_old_content
+      when: ssh_old_file.stat.exists
+  tasks:
+    - name: Apply and validate SSH policy with rollback
+      block:
+        - name: Deploy early SSH drop-in
+          ansible.builtin.copy:
+            dest: "{{ ssh_hardening_file }}"
+            owner: root
+            group: root
+            mode: "0644"
+            backup: true
+            content: |
+              # Managed by Ansible
+              PubkeyAuthentication yes
+              PasswordAuthentication no
+              KbdInteractiveAuthentication no
+              PermitRootLogin no
+              PermitEmptyPasswords no
+              X11Forwarding no
+              AllowAgentForwarding no
+              MaxAuthTries 3
+              ClientAliveInterval 300
+              ClientAliveCountMax 2
+          register: ssh_new_file
+        - name: Validate complete SSH configuration
+          ansible.builtin.command: /usr/sbin/sshd -t
+          changed_when: false
+          when: not ansible_check_mode
+        - name: Read effective SSH settings
+          ansible.builtin.command: /usr/sbin/sshd -T
+          register: ssh_effective
+          changed_when: false
+          when: not ansible_check_mode
+        - name: Verify global effective policy
+          ansible.builtin.assert:
+            that:
+              - "'passwordauthentication no' in ssh_effective.stdout_lines"
+              - "'kbdinteractiveauthentication no' in ssh_effective.stdout_lines"
+              - "'permitrootlogin no' in ssh_effective.stdout_lines"
+              - "'pubkeyauthentication yes' in ssh_effective.stdout_lines"
+            fail_msg: Effective SSH configuration does not match desired policy.
+          when: not ansible_check_mode
+        - name: Reload SSH only after successful validation
+          ansible.builtin.systemd_service:
+            name: ssh
+            state: reloaded
+          when: ssh_new_file.changed and not ansible_check_mode
+      rescue:
+        - name: Restore previous managed drop-in
+          ansible.builtin.copy:
+            dest: "{{ ssh_hardening_file }}"
+            content: "{{ ssh_old_content.content | b64decode }}"
+            owner: root
+            group: root
+            mode: "0644"
+          when: ssh_old_file.stat.exists
+        - name: Remove newly created drop-in
+          ansible.builtin.file:
+            path: "{{ ssh_hardening_file }}"
+            state: absent
+          when: not ssh_old_file.stat.exists
+        - name: Validate restored configuration
+          ansible.builtin.command: /usr/sbin/sshd -t
+          changed_when: false
+        - name: Reload restored SSH policy
+          ansible.builtin.systemd_service:
+            name: ssh
+            state: reloaded
+        - name: Report unsuccessful hardening
+          ansible.builtin.fail:
+            msg: SSH hardening failed; previous managed configuration restored.
+    - name: Require a second independent login before closing existing SSH session
       ansible.builtin.debug:
-        msg: "SSH hardening applied. Root SSH and password SSH login are disabled. User {{ ssh_allowed_user }} can still log in by SSH key."
-
-  handlers:
-    - name: Reload SSH
-      ansible.builtin.systemd:
-        name: ssh
-        state: reloaded
+        msg: Verify a fresh key-only login from Mac and sudo. Global sshd -T does not cover every Match block. Keep console open.

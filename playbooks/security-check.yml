@@ -16,10 +16,10 @@
     - name: Show system information
       ansible.builtin.debug:
         msg:
-          - "Hostname: {{ ansible_hostname }}"
-          - "OS: {{ ansible_distribution }} {{ ansible_distribution_version }}"
-          - "Kernel: {{ ansible_kernel }}"
-          - "Default IPv4: {{ ansible_default_ipv4.address | default('not detected') }}"
+          - "Hostname: {{ ansible_facts['hostname'] }}"
+          - "OS: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
+          - "Kernel: {{ ansible_facts['kernel'] }}"
+          - "Default IPv4: {{ ansible_facts['default_ipv4'].address | default('not detected') }}"
 
     # Read-only check: the systemd module changes state and cannot list failed units.
     - name: Show failed systemd units  # noqa: command-instead-of-module

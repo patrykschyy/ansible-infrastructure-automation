@@ -6,16 +6,16 @@
   tasks:
     - name: Show hostname
       ansible.builtin.debug:
-        msg: "Hostname: {{ ansible_hostname }}"
+        msg: "Hostname: {{ ansible_facts['hostname'] }}"
 
     - name: Show OS
       ansible.builtin.debug:
-        msg: "OS: {{ ansible_distribution }} {{ ansible_distribution_version }}"
+        msg: "OS: {{ ansible_facts['distribution'] }} {{ ansible_facts['distribution_version'] }}"
 
     - name: Show default IPv4 address
       ansible.builtin.debug:
-        msg: "IPv4: {{ ansible_default_ipv4.address | default('not detected') }}"
+        msg: "IPv4: {{ ansible_facts['default_ipv4'].address | default('not detected') }}"
 
     - name: Show memory
       ansible.builtin.debug:
-        msg: "Memory MB: {{ ansible_memtotal_mb }}"
+        msg: "Memory MB: {{ ansible_facts['memtotal_mb'] }}"
