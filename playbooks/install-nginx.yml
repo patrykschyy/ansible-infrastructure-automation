@@ -1,0 +1,21 @@
+---
+- name: Install Nginx independently of applications
+  hosts: linux
+  become: true
+  gather_facts: false
+  tasks:
+    - name: Install reverse proxy
+      ansible.builtin.apt:
+        name: nginx
+        state: present
+        update_cache: true
+    - name: Validate configuration
+      ansible.builtin.command: nginx -t
+      changed_when: false
+      when: not ansible_check_mode
+    - name: Enable Nginx
+      ansible.builtin.systemd_service:
+        name: nginx
+        enabled: true
+        state: started
+      when: not ansible_check_mode

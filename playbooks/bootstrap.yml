@@ -1,0 +1,46 @@
+---
+# Initial console/SSH login and password-based sudo must already be available.
+# This playbook does not change sshd or grant passwordless sudo.
+- name: Bootstrap administrative account and public key
+  hosts: linux
+  gather_facts: false
+  become: true
+  vars:
+    admin_user: "{{ bootstrap_admin_user | default(ansible_user) }}"
+    public_key_path: "{{ lookup('ansible.builtin.env', 'BOOTSTRAP_PUBLIC_KEY') }}"
+  pre_tasks:
+    - name: Require explicit public key path on control node
+      ansible.builtin.assert:
+        that:
+          - public_key_path | length > 0
+          - public_key_path.endswith('.pub')
+          - admin_user != 'root'
+    - name: Ensure Python exists on minimal Ubuntu image
+      ansible.builtin.raw: |
+        if command -v python3 >/dev/null 2>&1; then
+          echo PYTHON_PRESENT
+        else
+          apt-get update && apt-get install -y python3
+        fi
+      register: bootstrap_python
+      changed_when: "'PYTHON_PRESENT' not in bootstrap_python.stdout"
+      when: not ansible_check_mode
+  tasks:
+    - name: Ensure administrative account exists with sudo membership
+      ansible.builtin.user:
+        name: "{{ admin_user }}"
+        create_home: true
+        groups: sudo
+        append: true
+        state: present
+
+    - name: Install existing administrator public key without replacing other keys
+      ansible.posix.authorized_key:
+        user: "{{ admin_user }}"
+        key: "{{ lookup('ansible.builtin.file', public_key_path) }}"
+        exclusive: false
+        state: present
+
+    - name: Report required login verification
+      ansible.builtin.debug:
+        msg: Verify a fresh key-only login and sudo in a separate terminal. Set a local password via console if this is a newly created account.

@@ -1,0 +1,31 @@
+---
+- name: Set persistent system hostname
+  hosts: linux
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Validate hostname
+      ansible.builtin.assert:
+        that:
+          - managed_hostname is defined
+          - managed_hostname is match('^[a-z0-9][a-z0-9-]{0,62}$')
+    - name: Prevent cloud-init from replacing the hostname and hosts file
+      ansible.builtin.copy:
+        dest: /etc/cloud/cloud.cfg.d/99-ansible-hostname.cfg
+        content: |
+          preserve_hostname: true
+          manage_etc_hosts: false
+        owner: root
+        group: root
+        mode: "0644"
+      when: ansible_facts.distribution == 'Ubuntu'
+    - name: Set hostname
+      ansible.builtin.hostname:
+        name: "{{ managed_hostname }}"
+        use: systemd
+    - name: Maintain local hostname resolution
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: '^127\.0\.1\.1\s'
+        line: "127.0.1.1 {{ managed_hostname }}"
+        backup: true

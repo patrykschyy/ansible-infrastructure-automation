@@ -1,0 +1,46 @@
+---
+- name: Configure Ubuntu unattended security upgrades
+  hosts: linux
+  become: true
+  gather_facts: true
+  tasks:
+    - name: Require Ubuntu
+      ansible.builtin.assert:
+        that: ansible_facts.distribution == 'Ubuntu'
+    - name: Install unattended-upgrades
+      ansible.builtin.apt:
+        name: unattended-upgrades
+        state: present
+        update_cache: true
+    - name: Enable periodic security updates
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/20auto-upgrades
+        content: |
+          APT::Periodic::Update-Package-Lists "1";
+          APT::Periodic::Unattended-Upgrade "1";
+        owner: root
+        group: root
+        mode: "0644"
+        backup: true
+    - name: Limit automatic updates to release security pockets and control reboots
+      ansible.builtin.copy:
+        dest: /etc/apt/apt.conf.d/99-ansible-unattended
+        content: |
+          #clear Unattended-Upgrade::Allowed-Origins;
+          #clear Unattended-Upgrade::Origins-Pattern;
+          Unattended-Upgrade::Allowed-Origins {
+              "${distro_id}:${distro_codename}";
+              "${distro_id}:${distro_codename}-security";
+          };
+          Unattended-Upgrade::Automatic-Reboot "{{ (automatic_reboot | default(false) | bool) | ternary('true', 'false') }}";
+        owner: root
+        group: root
+        mode: "0644"
+    - name: Enable APT timers
+      ansible.builtin.systemd_service:
+        name: "{{ item }}"
+        enabled: true
+        state: started
+      loop:
+        - apt-daily.timer
+        - apt-daily-upgrade.timer

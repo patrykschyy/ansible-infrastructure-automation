@@ -1,0 +1,40 @@
+---
+common_packages:
+  - curl
+  - wget
+  - vim
+  - htop
+  - git
+  - unzip
+  - ca-certificates
+  - gnupg
+  - jq
+  - rsync
+  - tmux
+  - dnsutils
+  - lsof
+  - acl
+  - python3
+  - net-tools
+server_timezone: Europe/Berlin
+bootstrap_admin_user: sakadmin
+docker_users: []
+docker_packages:
+  - docker-ce
+  - docker-ce-cli
+  - containerd.io
+  - docker-buildx-plugin
+  - docker-compose-plugin
+tailscale_package: tailscale
+dotfiles_user: "{{ ansible_user }}"
+dotfiles_home: "/home/{{ ansible_user }}"
+zsh_user: "{{ ansible_user }}"
+zsh_home: "/home/{{ ansible_user }}"
+zsh_plugins_dir: "{{ zsh_home }}/.oh-my-zsh/custom/plugins"
+ufw_allow_public_ports: ["80", "443"]
+ufw_deny_public_ports: ["5678", "8000", "5432"]
+ufw_allow_ssh_public: true
+ufw_ssh_port: "22"
+journald_system_max_use: 200M
+journald_max_retention_sec: 1month
+automatic_reboot: false

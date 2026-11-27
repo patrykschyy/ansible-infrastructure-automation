@@ -1,0 +1,56 @@
+---
+# Production base only. Authentication, firewall changes, upgrades, application
+# deployment and backup credentials are intentionally separate operations.
+- name: Preflight production inventory
+  hosts: linux
+  gather_facts: true
+  any_errors_fatal: true
+  tags: [always]
+  tasks:
+    - name: Require production Ubuntu 24.04 and explicit operator approval
+      ansible.builtin.assert:
+        that:
+          - environment | default('') == 'production'
+          - ansible_facts.distribution == 'Ubuntu'
+          - ansible_facts.distribution_version == '24.04'
+          - confirm_base_deploy | default(false) | bool
+        fail_msg: Use production inventory and -e confirm_base_deploy=true after SSH and sudo checks.
+
+- ansible.builtin.import_playbook: playbooks/set-hostname.yml
+  tags: [system, hostname]
+
+- ansible.builtin.import_playbook: playbooks/install-basic-tools.yml
+  tags: [system, packages]
+
+- ansible.builtin.import_playbook: playbooks/set-timezone.yml
+  tags: [system, timezone]
+
+- ansible.builtin.import_playbook: playbooks/configure-unattended-upgrades.yml
+  tags: [system, updates]
+
+- ansible.builtin.import_playbook: playbooks/configure-journald.yml
+  tags: [system, logging]
+
+- ansible.builtin.import_playbook: playbooks/install-zsh-oh-my-zsh.yml
+  tags: [shell, zsh]
+
+- ansible.builtin.import_playbook: playbooks/deploy-dotfiles.yml
+  tags: [shell, dotfiles]
+
+- ansible.builtin.import_playbook: playbooks/set-zsh-as-default.yml
+  tags: [shell, zsh]
+
+- ansible.builtin.import_playbook: playbooks/set-motd.yml
+  tags: [shell, motd]
+
+- ansible.builtin.import_playbook: playbooks/install-docker.yml
+  tags: [docker]
+
+- ansible.builtin.import_playbook: playbooks/configure-docker-logging.yml
+  tags: [docker, logging]
+
+- ansible.builtin.import_playbook: playbooks/install-tailscale.yml
+  tags: [network, tailscale]
+
+- ansible.builtin.import_playbook: playbooks/install-nginx.yml
+  tags: [nginx]
