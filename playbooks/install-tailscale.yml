@@ -11,6 +11,7 @@
           - ca-certificates
           - curl
           - gnupg
+          - python3-debian
         state: present
         update_cache: true
 
@@ -31,15 +32,43 @@
         group: root
         mode: "0644"
 
-    - name: Add Tailscale APT repository
-      ansible.builtin.apt_repository:
-        repo: >-
-          deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg]
-          https://pkgs.tailscale.com/stable/{{ ansible_distribution | lower }}
-          {{ ansible_distribution_release }} main
-        filename: tailscale
+    - name: Remove legacy Tailscale repository entry
+      ansible.builtin.lineinfile:
+        path: /etc/apt/sources.list.d/tailscale.list
+        regexp: '^deb\s+\[signed-by=/usr/share/keyrings/tailscale-archive-keyring\.gpg\]\s+https://pkgs\.tailscale\.com/stable/\S+\s+\S+\s+main\s*
+    - name: Install Tailscale package
+      ansible.builtin.apt:
+        name: "{{ tailscale_package }}"
         state: present
         update_cache: true
+
+    - name: Ensure tailscaled service is enabled and running
+      ansible.builtin.systemd:
+        name: tailscaled
+        enabled: true
+        state: started
+
+    - name: Verify Tailscale version
+      ansible.builtin.command: tailscale version
+      register: tailscale_version
+      changed_when: false
+
+    - name: Show Tailscale version
+      ansible.builtin.debug:
+        msg: "{{ tailscale_version.stdout_lines }}"
+
+        state: absent
+        backup: true
+
+    - name: Add Tailscale APT repository (Deb822)
+      ansible.builtin.deb822_repository:
+        name: tailscale
+        types: [deb]
+        uris: "https://pkgs.tailscale.com/stable/{{ ansible_distribution | lower }}"
+        suites: ["{{ ansible_distribution_release }}"]
+        components: [main]
+        signed_by: /usr/share/keyrings/tailscale-archive-keyring.gpg
+        state: present
 
     - name: Install Tailscale package
       ansible.builtin.apt:
