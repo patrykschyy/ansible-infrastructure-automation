@@ -34,35 +34,7 @@
     - name: Remove legacy Docker repository entry
       ansible.builtin.lineinfile:
         path: /etc/apt/sources.list.d/docker.list
-        regexp: '^deb\s+\[arch=\S+\s+signed-by=/etc/apt/keyrings/docker\.asc\]\s+https://download\.docker\.com/linux/\S+\s+\S+\s+stable\s*
-    - name: Install Docker packages
-      ansible.builtin.apt:
-        name: "{{ docker_packages }}"
-        state: present
-        update_cache: true
-
-    - name: Ensure Docker service is enabled and running
-      ansible.builtin.systemd:
-        name: docker
-        enabled: true
-        state: started
-
-    - name: Add users to docker group
-      ansible.builtin.user:
-        name: "{{ item }}"
-        groups: docker
-        append: true
-      loop: "{{ docker_users }}"
-
-    - name: Verify Docker version
-      ansible.builtin.command: docker --version
-      register: docker_version
-      changed_when: false
-
-    - name: Show Docker version
-      ansible.builtin.debug:
-        msg: "{{ docker_version.stdout }}"
-
+        regexp: '^deb\s+\[arch=\S+\s+signed-by=/etc/apt/keyrings/docker\.asc\]\s+https://download\.docker\.com/linux/\S+\s+\S+\s+stable\s*$'
         state: absent
         backup: true
 
