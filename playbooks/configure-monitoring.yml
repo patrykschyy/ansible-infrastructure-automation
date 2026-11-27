@@ -1,0 +1,118 @@
+---
+- name: Deploy lightweight infrastructure monitoring
+  hosts: linux
+  become: true
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Require production inventory
+      ansible.builtin.assert:
+        that:
+          - deployment_environment | default('') == 'production'
+    - name: Create monitoring directories
+      ansible.builtin.file:
+        path: "{{ item.path }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "{{ item.mode }}"
+      loop:
+        - {path: /etc/infra-monitor, mode: "0700"}
+        - {path: /usr/local/lib/infra-monitor, mode: "0755"}
+        - {path: /var/lib/infra-monitor, mode: "0700"}
+    - name: Deploy monitoring script
+      ansible.builtin.copy:
+        src: ../files/infra-monitor/check.py
+        dest: /usr/local/lib/infra-monitor/check.py
+        owner: root
+        group: root
+        mode: "0755"
+    - name: Validate Python syntax
+      ansible.builtin.command: /usr/bin/python3 -m py_compile /usr/local/lib/infra-monitor/check.py
+      changed_when: false
+      when: not ansible_check_mode
+    - name: Initialize optional configuration without overwriting secrets
+      ansible.builtin.copy:
+        dest: /etc/infra-monitor/config.json
+        content: |
+          {"telegram_bot_token":"","telegram_chat_id":"","healthchecks_url":""}
+        force: false
+        owner: root
+        group: root
+        mode: "0600"
+    - name: Deploy explicit encrypted alert configuration
+      ansible.builtin.copy:
+        dest: /etc/infra-monitor/config.json
+        content: "{{ monitoring_alert_config | to_nice_json }}"
+        owner: root
+        group: root
+        mode: "0600"
+        validate: /usr/bin/python3 /usr/local/lib/infra-monitor/check.py --validate-config %s
+      when: monitoring_alert_config is defined
+      no_log: true
+      diff: false
+    - name: Enforce secret file permissions
+      ansible.builtin.file:
+        path: /etc/infra-monitor/config.json
+        owner: root
+        group: root
+        mode: "0600"
+    - name: Validate configuration
+      ansible.builtin.command: /usr/bin/python3 /usr/local/lib/infra-monitor/check.py --validate-config /etc/infra-monitor/config.json
+      changed_when: false
+      when: not ansible_check_mode
+    - name: Deploy systemd service
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra-monitor.service
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Infrastructure health and kernel event monitoring
+          After=network-online.target
+          Wants=network-online.target
+          [Service]
+          Type=oneshot
+          ExecStart=/usr/bin/python3 /usr/local/lib/infra-monitor/check.py
+          StateDirectory=infra-monitor
+          StateDirectoryMode=0700
+          UMask=0077
+          TimeoutStartSec=120s
+          NoNewPrivileges=yes
+          ProtectSystem=full
+          ProtectHome=yes
+          PrivateTmp=yes
+          ProtectKernelTunables=yes
+          ProtectControlGroups=yes
+    - name: Deploy timer
+      ansible.builtin.copy:
+        dest: /etc/systemd/system/infra-monitor.timer
+        owner: root
+        group: root
+        mode: "0644"
+        content: |
+          [Unit]
+          Description=Periodic infrastructure health checks
+          [Timer]
+          OnBootSec=45s
+          OnUnitInactiveSec=60s
+          AccuracySec=5s
+          Unit=infra-monitor.service
+          [Install]
+          WantedBy=timers.target
+    - name: Validate systemd units
+      ansible.builtin.command: systemd-analyze verify /etc/systemd/system/infra-monitor.service /etc/systemd/system/infra-monitor.timer
+      changed_when: false
+      when: not ansible_check_mode
+    - name: Execute initial check
+      ansible.builtin.systemd_service:
+        name: infra-monitor.service
+        daemon_reload: true
+        state: started
+      when: not ansible_check_mode
+    - name: Enable periodic monitoring
+      ansible.builtin.systemd_service:
+        name: infra-monitor.timer
+        enabled: true
+        state: started
