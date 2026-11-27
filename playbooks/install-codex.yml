@@ -1,0 +1,92 @@
+---
+- name: Install standalone Codex CLI
+  hosts: linux
+  become: true
+  gather_facts: false
+  vars:
+    codex_user: "{{ ansible_user }}"
+    codex_home: "/home/{{ codex_user }}"
+    codex_bin: "{{ codex_home }}/.local/bin/codex"
+    codex_release: latest
+    codex_upgrade: false
+  pre_tasks:
+    - name: Require unprivileged installation
+      ansible.builtin.assert:
+        that:
+          - codex_user != 'root'
+          - codex_user is match('^[a-z_][a-z0-9_-]*$')
+    - name: Install dependencies
+      ansible.builtin.apt:
+        name:
+          - ca-certificates
+          - curl
+          - tar
+          - ripgrep
+          - bubblewrap
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+  tasks:
+    - name: Check existing installation
+      ansible.builtin.stat:
+        path: "{{ codex_bin }}"
+        follow: true
+      register: codex_installed
+    - name: Install Codex as target user
+      become_user: "{{ codex_user }}"
+      environment:
+        HOME: "{{ codex_home }}"
+        CODEX_HOME: "{{ codex_home }}/.codex"
+        CODEX_INSTALL_DIR: "{{ codex_home }}/.local/bin"
+        CODEX_NON_INTERACTIVE: "true"
+      when:
+        - not ansible_check_mode
+        - not codex_installed.stat.exists or codex_upgrade | bool
+      block:
+        - name: Create temporary installer
+          ansible.builtin.tempfile:
+            state: file
+            suffix: -codex-install.sh
+          register: codex_installer
+        - name: Download official standalone installer
+          ansible.builtin.get_url:
+            url: https://chatgpt.com/codex/install.sh
+            dest: "{{ codex_installer.path }}"
+            mode: "0600"
+            force: true
+        - name: Run official installer
+          ansible.builtin.command:
+            argv:
+              - /bin/sh
+              - "{{ codex_installer.path }}"
+              - --release
+              - "{{ codex_release }}"
+          changed_when: true
+      always:
+        - name: Remove temporary installer
+          ansible.builtin.file:
+            path: "{{ codex_installer.path }}"
+            state: absent
+          when: codex_installer is defined and codex_installer.path is defined
+    - name: Ensure local binaries are on Zsh PATH
+      become_user: "{{ codex_user }}"
+      ansible.builtin.lineinfile:
+        path: "{{ codex_home }}/.zshrc"
+        line: 'export PATH="$HOME/.local/bin:$PATH"'
+        create: true
+        mode: "0644"
+    - name: Verify installed version as user
+      become_user: "{{ codex_user }}"
+      environment:
+        HOME: "{{ codex_home }}"
+      ansible.builtin.command:
+        argv:
+          - "{{ codex_bin }}"
+          - --version
+      register: codex_version
+      changed_when: false
+      when: not ansible_check_mode
+    - name: Report installed version
+      ansible.builtin.debug:
+        var: codex_version.stdout
+      when: not ansible_check_mode
