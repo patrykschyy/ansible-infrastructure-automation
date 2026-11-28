@@ -1,126 +1,89 @@
 ---
-- name: Secure UFW and restrict SSH to Tailscale only
+- name: Restrict SSH to Tailscale on the production VPS
   hosts: linux
   become: true
   gather_facts: false
-
+  any_errors_fatal: true
   vars:
     tailscale_interface: tailscale0
-    ssh_port: "22"
+    ssh_port: "{{ ufw_ssh_port | default('22') }}"
 
   pre_tasks:
-    - name: Require explicit approval before restricting SSH access
+    - name: Require explicit operator approval and production inventory
       ansible.builtin.assert:
         that:
+          - deployment_environment | default('') == 'production'
           - confirm_tailscale_ssh_restriction | default(false) | bool
-        fail_msg: >-
-          This playbook can disconnect remote SSH sessions. Confirm a working
-          Tailscale SSH route and out-of-band console access, then explicitly
-          pass -e confirm_tailscale_ssh_restriction=true.
+        fail_msg: Confirm fresh Tailscale SSH login and Hetzner console access first.
+    - name: Read current SSH connection without sudo
+      become: false
+      ansible.builtin.command: printenv SSH_CONNECTION
+      register: current_ssh
+      changed_when: false
+      check_mode: false
+    - name: Read local Tailscale IPv4
+      ansible.builtin.command: tailscale ip -4
+      register: tailscale_ipv4
+      changed_when: false
+      check_mode: false
+    - name: Check Tailscale interface
+      ansible.builtin.command: ip link show {{ tailscale_interface }}
+      changed_when: false
+      check_mode: false
+    - name: Refuse changes unless current SSH destination is the Tailscale IPv4
+      ansible.builtin.assert:
+        that:
+          - current_ssh.stdout.split() | length == 4
+          - current_ssh.stdout.split()[2] == tailscale_ipv4.stdout | trim
+          - current_ssh.stdout.split()[3] == ssh_port | string
+        fail_msg: Current connection is not via the expected Tailscale IPv4 and SSH port.
+    - name: Verify UFW is already active
+      ansible.builtin.command: ufw status
+      environment:
+        LC_ALL: C
+      register: current_ufw
+      changed_when: false
+      check_mode: false
+      failed_when: "'Status: active' not in current_ufw.stdout"
 
   tasks:
-    - name: Ensure UFW is installed
-      ansible.builtin.apt:
-        name: ufw
-        state: present
-        update_cache: true
-
-    - name: Check if Tailscale interface exists
-      ansible.builtin.command: ip link show {{ tailscale_interface }}
-      register: tailscale_interface_check
-      changed_when: false
-      failed_when: false
-
-    - name: Stop if Tailscale interface does not exist
-      ansible.builtin.fail:
-        msg: "Tailscale interface {{ tailscale_interface }} not found. Aborting to avoid locking out SSH access."
-      when: tailscale_interface_check.rc != 0
-
-    - name: Allow SSH through Tailscale interface only
+    - name: Allow SSH via tailscale0 before removing public access
       community.general.ufw:
         rule: allow
         direction: in
         interface: "{{ tailscale_interface }}"
         port: "{{ ssh_port }}"
         proto: tcp
+        insert: 1
         comment: "Allow SSH via Tailscale only"
 
-    - name: Allow public HTTP
-      community.general.ufw:
-        rule: allow
-        port: "80"
-        proto: tcp
-        comment: "Allow public HTTP"
-
-    - name: Allow public HTTPS
-      community.general.ufw:
-        rule: allow
-        port: "443"
-        proto: tcp
-        comment: "Allow public HTTPS"
-
-    - name: Deny public SSH
-      community.general.ufw:
-        rule: deny
-        port: "22"
-        proto: tcp
-        comment: "Deny public SSH"
-
-    - name: Deny public n8n port
-      community.general.ufw:
-        rule: deny
-        port: "5678"
-        proto: tcp
-        comment: "Deny public n8n port"
-
-    - name: Deny public port 8000
-      community.general.ufw:
-        rule: deny
-        port: "8000"
-        proto: tcp
-        comment: "Deny public port 8000"
-
-    - name: Set default incoming policy to deny
+    - name: Ensure default incoming policy denies connections
       community.general.ufw:
         direction: incoming
         policy: deny
 
-    - name: Set default outgoing policy to allow
-      community.general.ufw:
-        direction: outgoing
-        policy: allow
-
-    - name: Enable UFW
-      community.general.ufw:
-        state: enabled
-
-    - name: Remove public SSH allow rule (TCP)
+    - name: Remove unrestricted SSH TCP allow rule
       community.general.ufw:
         rule: allow
-        port: "22"
+        port: "{{ ssh_port }}"
         proto: tcp
         delete: true
 
-    - name: Remove public SSH allow rule (protocol unspecified)
+    - name: Remove unrestricted SSH allow rule with unspecified protocol
       community.general.ufw:
         rule: allow
-        port: "22"
+        port: "{{ ssh_port }}"
         delete: true
 
-    - name: Show UFW status numbered
-      ansible.builtin.command: ufw status numbered
-      register: ufw_status_numbered
-      changed_when: false
-
-    - name: Print UFW status numbered
-      ansible.builtin.debug:
-        var: ufw_status_numbered.stdout_lines
-
-    - name: Show UFW status verbose
+    - name: Show effective UFW policy
       ansible.builtin.command: ufw status verbose
-      register: ufw_status_verbose
+      register: ufw_status
       changed_when: false
 
-    - name: Print UFW status verbose
+    - name: Print final firewall status
       ansible.builtin.debug:
-        var: ufw_status_verbose.stdout_lines
+        var: ufw_status.stdout_lines
+
+    - name: Require fresh SSH verification from controller
+      ansible.builtin.debug:
+        msg: Verify a fresh Tailscale SSH connection and test public IPv4 and IPv6 port 22 externally. Keep Hetzner console available. Other existing firewall rules are not removed.

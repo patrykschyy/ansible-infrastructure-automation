@@ -1,3 +1,5 @@
 ---
 managed_hostname: malaga
 ansible_python_interpreter: /usr/bin/python3
+# After Tailscale cutover, base firewall re-runs must not reopen public SSH.
+ufw_allow_ssh_public: false
